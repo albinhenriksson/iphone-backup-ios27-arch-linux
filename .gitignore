@@ -1,0 +1,12 @@
+# Backuper hör inte hemma i git, inte ens krypterade.
+aktuell/
+snapshots/
+undanlagd-*/
+klartext-*/
+foton/
+Manifest.db
+Manifest.plist
+Status.plist
+Info.plist
+*.mbdb
+__pycache__/
