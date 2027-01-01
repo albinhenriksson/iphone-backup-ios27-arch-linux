@@ -1,0 +1,6 @@
+#!/bin/bash
+# idevicepair -u UDID validate|pair. Parkopplingen går igenom på andra försöket.
+[[ "$3" != validate ]] || { [[ -e "$FEJK_LAGE/parad" ]]; exit; }
+n=$(cat "$FEJK_LAGE/anrop_par" 2>/dev/null || echo 0); echo $((n + 1)) > "$FEJK_LAGE/anrop_par"
+(( n >= 1 )) || { echo "Please accept the trust dialog"; exit 1; }
+touch "$FEJK_LAGE/parad"

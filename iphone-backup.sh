@@ -6,7 +6,7 @@
 #   iphone-backup.sh                   allt: installera vid behov, backup, verifiera, snapshot
 #   iphone-backup.sh installera        bara paketen. Kör igen efter iOS-uppdateringar, den uppgraderar motorn
 #   iphone-backup.sh backup            bara backupen (inkrementell om det finns en sedan förut)
-#   iphone-backup.sh backup --full     tvinga full backup, släng det inkrementella läget
+#   iphone-backup.sh backup --full     full backup från noll. Den gamla läggs undan, så det krävs plats för båda
 #   iphone-backup.sh verifiera         dekryptera 300 slumpade filer som bevis
 #   iphone-backup.sh verifiera --djup  dekryptera varenda fil
 #   iphone-backup.sh foton             kopiera DCIM (fångar det som iCloud-bilder håller utanför backupen)
@@ -41,6 +41,7 @@ PMD=""     # sökväg till pymobiledevice3
 PMD_PY=""  # pythontolken som hör till
 UDID=""
 LOSEN=""
+UNDANLAGD=""  # dit den gamla backupen flyttas vid --full
 
 GLOMT=("På telefonen: Inställningar > Allmänt > Överför eller nollställ iPhone > Nollställ > Nollställ alla inställningar."
        "Data och appar ligger kvar. Inställningar och backup-lösenordet försvinner, och äldre krypterade backuper"
@@ -54,7 +55,7 @@ ok()   { printf '    [OK] %s\n' "$*"; }
 info() { printf '         %s\n' "$*"; }
 varn() { printf '    %s[VARNING]%s %s\n' "$F" "$N" "$*" >&2; }
 do_()  { printf '\n    %s>>> PÅ TELEFONEN: %s%s\n' "$F" "$*" "$N"; }
-dod()  { printf '\n%s[STOPP] %s%s\n' "$F" "$1" "$N" >&2; shift; for r in "$@"; do printf '         %s\n' "$r" >&2; done; exit 1; }
+dod()  { printf '\n%s[STOPP] %s%s\n' "$F" "$1" "$N" >&2; shift; for r in "$@"; do [[ -z "$r" ]] || printf '         %s\n' "$r" >&2; done; exit 1; }
 har()  { command -v "$1" >/dev/null 2>&1; }
 
 # ---------- motorn ----------
@@ -257,15 +258,28 @@ hall_vaken() {  # kör kommandot utan att datorn somnar, om logind går med på 
     "$@"
 }
 
+# Motorns egen --full raderar Manifest.plist, alltså nycklarna till den gamla backupen, innan telefonen
+# ens har svarat (pymobiledevice3 11.85.1). Avbryts den står man utan båda. Därför flyttas den gamla
+# undan istället, och en tom mapp ger en full backup av sig själv.
+lagg_undan() {
+    [[ -n "$(ls -A "$AKTUELL" 2>/dev/null)" ]] || return 0
+    UNDANLAGD="$ROT/undanlagd-$(date +%F_%H%M%S)"
+    steg "Full backup"
+    mv -T "$AKTUELL" "$UNDANLAGD" || dod "Kan inte flytta undan $AKTUELL"
+    ok "Den gamla ligger orörd i $UNDANLAGD"
+    forbered_mapp
+}
+
 ta_backup() {
-    local start slut extra=()
-    [[ "${1:-}" == "--full" ]] && extra=(--full)
+    local start slut
+    [[ "${1:-}" == "--full" ]] && lagg_undan
     steg "Backup till $AKTUELL"
     kolla_plats
     do_ "slå in koden när den frågar. iOS 27 vill ha den varje gång. Ligger allt kvar på 0 % så väntar den på dig."
     start=$SECONDS
-    hall_vaken "$PMD" backup2 backup "${extra[@]}" "$AKTUELL" || dod "Backupen avbröts." \
+    hall_vaken "$PMD" backup2 backup "$AKTUELL" || dod "Backupen avbröts." \
         "Kör om samma kommando med telefonen upplåst. Den fortsätter eller börjar om själv, beroende på hur långt den kom." \
+        "${UNDANLAGD:+Den förra backupen är orörd: $UNDANLAGD}" \
         "Snapshots av äldre backuper är orörda."
     slut=$(( SECONDS - start ))
     ok "Överföringen klar på $(( slut / 60 )) min $(( slut % 60 )) s"
@@ -380,6 +394,12 @@ ta_snapshot() {
     fi
 }
 
+tipsa_om_undanlagd() {
+    [[ -n "$UNDANLAGD" ]] || return 0
+    steg "Den gamla backupen tar fortfarande plats"
+    info "När du är nöjd med den nya: rm -rf '$UNDANLAGD'"
+}
+
 # ---------- extra ----------
 
 kopiera_foton() {
@@ -435,10 +455,12 @@ aterstall() {
 }
 
 status() {
+    local s
     steg "$ROT"
     [[ -d "$AKTUELL" ]] || dod "Ingen backup än."
     du -sh "$AKTUELL"/*/ 2>/dev/null | sed 's/^/    /'
     [[ -d "$SNAPSHOTS" ]] && { echo "    Snapshots:"; for s in "$SNAPSHOTS"/*/; do printf '      %s\n' "$(basename "$s")"; done; }
+    for s in "$ROT"/undanlagd-*/ "$ROT"/klartext-*/; do [[ -d "$s" ]] && printf '    Ligger kvar: %s\n' "$s"; done
     df -h "$ROT" | sed 's/^/    /'
     info "Ta bort en snapshot: sudo btrfs subvolume delete $SNAPSHOTS/<namn>"
 }
@@ -448,7 +470,7 @@ status() {
 allt_finns() { hitta_motor && har idevicepair; }
 krav_motor() { allt_finns || dod "Motorn saknas." "Kör: iphone-backup.sh installera"; }
 telefon()    { krav_motor; vanta_pa_telefon; para_ihop; }
-hela_backupen() { forbered_mapp; telefon; sakra_kryptering; ta_backup "${1:-}"; verifiera; ta_snapshot; }
+hela_backupen() { forbered_mapp; telefon; sakra_kryptering; ta_backup "${1:-}"; verifiera; ta_snapshot; tipsa_om_undanlagd; }
 
 (( EUID != 0 )) || dod "Kör inte som root. Skriptet frågar efter sudo när det behövs."
 UDID="${PYMOBILEDEVICE3_UDID:-}"

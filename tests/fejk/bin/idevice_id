@@ -1,0 +1,6 @@
+#!/bin/bash
+# Första anropet hittar ingenting, som när kabeln inte hunnit i. Sedan finns telefonen.
+n=$(cat "$FEJK_LAGE/anrop_id" 2>/dev/null || echo 0); echo $((n + 1)) > "$FEJK_LAGE/anrop_id"
+(( n >= 1 )) || { echo "ERROR: Unable to retrieve device list!" >&2; exit 255; }
+echo 00008110-000A1B2C3D4E5F60
+[[ "${FEJK_FEL:-}" != tva_enheter ]] || echo 00008110-FFFFFFFFFFFFFFFF
